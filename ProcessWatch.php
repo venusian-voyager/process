@@ -53,10 +53,10 @@ final class ProcessWatch extends WakeSource implements Deadlined
 
     private readonly Promise $promise;
 
-    private ?int $next_check;
+    private int|float|null $next_check;
 
     /** When the process's timeout runs out, as hrtime(true); null without one. */
-    private readonly ?int $timeout_at;
+    private readonly int|float|null $timeout_at;
 
     private bool $done = false;
 
@@ -71,12 +71,16 @@ final class ProcessWatch extends WakeSource implements Deadlined
         $this->name = 'process.watch.'.spl_object_id($this);
         $this->promise = $loop->promise();
         $this->pid = $process->getPid();
-        $this->next_check = hrtime(true);
+        $this->next_check = $now = hrtime(true);
 
-        // A millisecond past the limit: Symfony counts a process timed out only once it is over.
-        $this->timeout_at = is_null($timeout = $process->getTimeout())
+        $timeout = $process->getTimeout();
+        $left = is_null($timeout) ? 0.0 : ($process->getStartTime() + $timeout - microtime(true)) * 1e9;
+
+        // A millisecond past the limit: Symfony counts a process timed out only once it is over. The time
+        // stays an int where hrtime(true) is one.
+        $this->timeout_at = is_null($timeout)
             ? null
-            : hrtime(true) + (int) (($process->getStartTime() + $timeout - microtime(true)) * 1e9) + 1_000_000;
+            : $now + (is_int($now) ? (int) $left : floor($left)) + 1_000_000;
 
         $this->polls = $streams
             || ! is_null($process->getIdleTimeout())
@@ -112,7 +116,7 @@ final class ProcessWatch extends WakeSource implements Deadlined
         $this->check();
     }
 
-    public function dueAt(): ?int
+    public function dueAt(): int|float|null
     {
         if ($this->done) {
             return null;
